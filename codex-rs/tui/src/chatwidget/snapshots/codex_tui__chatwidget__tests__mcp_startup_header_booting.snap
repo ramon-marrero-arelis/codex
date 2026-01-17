@@ -3,7 +3,12 @@ source: tui/src/chatwidget/tests.rs
 expression: terminal.backend()
 ---
 "                                                                                "
-"• Booting MCP server: alpha (0s • esc to interrupt)                             "
+"Task: Current task                                                              "
+"[-------------------------------------------------------------------------] (0s)"
+"Plan                                                                            "
+"(plan pending)                                                                  "
+"• Booting MCP server: alpha                                                     "
+"Hints: tab mode  1-4 tiers  space pause  esc interrupt                          "
 "                                                                                "
 "                                                                                "
 "› Ask Codex to do anything                                                      "

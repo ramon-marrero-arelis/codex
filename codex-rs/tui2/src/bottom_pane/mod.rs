@@ -24,9 +24,12 @@ use crate::render::renderable::Renderable;
 use crate::render::renderable::RenderableItem;
 use crate::tui::FrameRequester;
 use bottom_pane_view::BottomPaneView;
+use codex_core::config::types::ThinkingDisplayConfig;
+use codex_core::config::types::ThinkingDisplayMode;
 use codex_core::features::Features;
 use codex_core::skills::model::SkillMetadata;
 use codex_file_search::FileMatch;
+use codex_protocol::plan_tool::UpdatePlanArgs;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use ratatui::buffer::Buffer;
@@ -43,6 +46,7 @@ mod command_popup;
 pub mod custom_prompt_view;
 mod file_search_popup;
 mod footer;
+mod interrupt_modal;
 mod list_selection_view;
 mod prompt_args;
 mod skill_popup;
@@ -89,6 +93,7 @@ pub(crate) enum CancellationEvent {
 pub(crate) use chat_composer::ChatComposer;
 pub(crate) use chat_composer::InputResult;
 use codex_protocol::custom_prompts::CustomPrompt;
+use interrupt_modal::InterruptModal;
 
 use crate::status_indicator_widget::StatusIndicatorWidget;
 pub(crate) use list_selection_view::SelectionAction;
@@ -113,7 +118,8 @@ pub(crate) struct BottomPane {
     has_input_focus: bool,
     is_task_running: bool,
     esc_backtrack_hint: bool,
-    animations_enabled: bool,
+    thinking_display_config: ThinkingDisplayConfig,
+    cwd: PathBuf,
 
     /// Inline status indicator shown above the composer while a task is running.
     status: Option<StatusIndicatorWidget>,
@@ -130,8 +136,9 @@ pub(crate) struct BottomPaneParams {
     pub(crate) enhanced_keys_supported: bool,
     pub(crate) placeholder_text: String,
     pub(crate) disable_paste_burst: bool,
-    pub(crate) animations_enabled: bool,
     pub(crate) skills: Option<Vec<SkillMetadata>>,
+    pub(crate) thinking_display_config: ThinkingDisplayConfig,
+    pub(crate) cwd: PathBuf,
 }
 
 impl BottomPane {
@@ -143,8 +150,9 @@ impl BottomPane {
             enhanced_keys_supported,
             placeholder_text,
             disable_paste_burst,
-            animations_enabled,
             skills,
+            thinking_display_config,
+            cwd,
         } = params;
         let mut composer = ChatComposer::new(
             has_input_focus,
@@ -165,7 +173,8 @@ impl BottomPane {
             status: None,
             queued_user_messages: QueuedUserMessages::new(),
             esc_backtrack_hint: false,
-            animations_enabled,
+            thinking_display_config,
+            cwd,
             context_window_percent: None,
             context_window_used_tokens: None,
         }
@@ -227,17 +236,6 @@ impl BottomPane {
             self.request_redraw();
             InputResult::None
         } else {
-            // If a task is running and a status line is visible, allow Esc to
-            // send an interrupt even while the composer has focus.
-            if matches!(key_event.code, crossterm::event::KeyCode::Esc)
-                && self.is_task_running
-                && let Some(status) = &self.status
-            {
-                // Send Op::Interrupt
-                status.interrupt();
-                self.request_redraw();
-                return InputResult::None;
-            }
             let (input_result, needs_redraw) = self.composer.handle_key_event(key_event);
             if needs_redraw {
                 self.request_redraw();
@@ -337,6 +335,157 @@ impl BottomPane {
         }
     }
 
+    pub(crate) fn update_mission(&mut self, mission: String) {
+        if let Some(status) = self.status.as_mut() {
+            status.set_mission(mission);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn reset_thinking_display(&mut self) {
+        if let Some(status) = self.status.as_mut() {
+            status.reset_for_new_task();
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_plan(&mut self, update: UpdatePlanArgs, announce: bool) {
+        if let Some(status) = self.status.as_mut() {
+            status.update_plan(update, announce);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_reasoning_delta(&mut self, delta: String) {
+        if let Some(status) = self.status.as_mut() {
+            status.update_reasoning_delta(delta);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn reasoning_section_break(&mut self) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_reasoning_section_break();
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn reasoning_final(&mut self) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_reasoning_final();
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn note_thinking_display_error(&mut self) {
+        if let Some(status) = self.status.as_mut() {
+            status.note_error();
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_exec_begin(
+        &mut self,
+        call_id: String,
+        command: Vec<String>,
+        parsed: Vec<codex_protocol::parse_command::ParsedCommand>,
+    ) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_exec_begin(call_id, &command, &parsed);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_exec_end(&mut self, call_id: &str, success: bool) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_exec_end(call_id, success);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_patch_begin(&mut self, call_id: String, files: usize) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_patch_apply_begin(call_id, files);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_patch_end(&mut self, call_id: &str, success: bool) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_patch_apply_end(call_id, success);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_web_search_begin(&mut self, call_id: String) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_web_search_begin(call_id);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_web_search_end(&mut self, call_id: &str, query: &str) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_web_search_end(call_id, query);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_mcp_begin(&mut self, call_id: String, label: String) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_mcp_tool_begin(call_id, label);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_mcp_end(&mut self, call_id: &str, success: bool) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_mcp_tool_end(call_id, success);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_view_image(&mut self, path: PathBuf) {
+        if let Some(status) = self.status.as_mut() {
+            status.on_view_image(path);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn toggle_thinking_display_pause(&mut self) -> Option<bool> {
+        let status = self.status.as_mut()?;
+        let paused = status.toggle_streaming_pause();
+        self.request_redraw();
+        Some(paused)
+    }
+
+    pub(crate) fn toggle_thinking_display_tier(&mut self, tier: usize) {
+        if let Some(status) = self.status.as_mut() {
+            status.toggle_tier_visibility(tier);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn cycle_thinking_display_mode(&mut self) -> Option<ThinkingDisplayMode> {
+        let status = self.status.as_mut()?;
+        let mode = status.cycle_mode();
+        self.request_redraw();
+        Some(mode)
+    }
+
+    pub(crate) fn set_thinking_display_mode(&mut self, mode: ThinkingDisplayMode) {
+        if let Some(status) = self.status.as_mut() {
+            status.set_mode(mode);
+            self.request_redraw();
+        }
+    }
+
+    pub(crate) fn thinking_display_mode(&self) -> Option<ThinkingDisplayMode> {
+        self.status
+            .as_ref()
+            .map(StatusIndicatorWidget::display_mode)
+    }
+
     /// Show the transient "press again to quit" hint for `key`.
     ///
     /// `ChatWidget` owns the quit shortcut state machine (it decides when quit is
@@ -410,7 +559,8 @@ impl BottomPane {
                     self.status = Some(StatusIndicatorWidget::new(
                         self.app_event_tx.clone(),
                         self.frame_requester.clone(),
-                        self.animations_enabled,
+                        self.thinking_display_config.clone(),
+                        self.cwd.clone(),
                     ));
                 }
                 if let Some(status) = self.status.as_mut() {
@@ -436,7 +586,8 @@ impl BottomPane {
             self.status = Some(StatusIndicatorWidget::new(
                 self.app_event_tx.clone(),
                 self.frame_requester.clone(),
-                self.animations_enabled,
+                self.thinking_display_config.clone(),
+                self.cwd.clone(),
             ));
             self.request_redraw();
         }
@@ -485,6 +636,12 @@ impl BottomPane {
     /// Show a generic list selection view with the provided items.
     pub(crate) fn show_selection_view(&mut self, params: list_selection_view::SelectionViewParams) {
         let view = list_selection_view::ListSelectionView::new(params, self.app_event_tx.clone());
+        self.push_view(Box::new(view));
+    }
+
+    pub(crate) fn show_interrupt_modal(&mut self, current_phase: Option<String>) {
+        let view = InterruptModal::new(current_phase, self.app_event_tx.clone());
+        self.pause_status_timer_for_modal();
         self.push_view(Box::new(view));
     }
 
@@ -659,9 +816,11 @@ impl Renderable for BottomPane {
 mod tests {
     use super::*;
     use crate::app_event::AppEvent;
+    use codex_core::config::types::ThinkingDisplayConfig;
     use insta::assert_snapshot;
     use ratatui::buffer::Buffer;
     use ratatui::layout::Rect;
+    use std::path::PathBuf;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn snapshot_buffer(buf: &Buffer) -> String {
@@ -703,8 +862,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
         pane.push_approval_request(exec_request(), &features);
         assert_eq!(CancellationEvent::Handled, pane.on_ctrl_c());
@@ -726,8 +886,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         // Create an approval modal (active view).
@@ -743,7 +904,7 @@ mod tests {
             r0.push(buf[(x, 0)].symbol().chars().next().unwrap_or(' '));
         }
         assert!(
-            !r0.contains("Working"),
+            !r0.contains("Task:"),
             "overlay should not render above modal"
         );
     }
@@ -760,8 +921,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         // Start a running task so the status indicator is active above the composer.
@@ -783,7 +945,7 @@ mod tests {
             "no active modal view after denial"
         );
 
-        // Render and ensure the top row includes the Working header and a composer line below.
+        // Render and ensure the top row includes the task banner and a composer line below.
         // Give the animation thread a moment to tick.
         std::thread::sleep(Duration::from_millis(120));
         let area = Rect::new(0, 0, 40, 6);
@@ -794,8 +956,8 @@ mod tests {
             row0.push(buf[(x, 0)].symbol().chars().next().unwrap_or(' '));
         }
         assert!(
-            row0.contains("Working"),
-            "expected Working header after denial on row 0: {row0:?}"
+            row0.contains("Task:"),
+            "expected task banner after denial on row 0: {row0:?}"
         );
 
         // Composer placeholder should be visible somewhere below.
@@ -827,8 +989,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         // Begin a task: show initial status.
@@ -840,7 +1003,7 @@ mod tests {
         pane.render(area, &mut buf);
 
         let bufs = snapshot_buffer(&buf);
-        assert!(bufs.contains("• Working"), "expected Working header");
+        assert!(bufs.contains("Task:"), "expected Task header");
     }
 
     #[test]
@@ -854,8 +1017,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         // Activate spinner (status view replaces composer) with no live ring.
@@ -885,8 +1049,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         pane.set_task_running(true);
@@ -913,8 +1078,9 @@ mod tests {
             enhanced_keys_supported: false,
             placeholder_text: "Ask Codex to do anything".to_string(),
             disable_paste_burst: false,
-            animations_enabled: true,
             skills: Some(Vec::new()),
+            thinking_display_config: ThinkingDisplayConfig::default(),
+            cwd: PathBuf::new(),
         });
 
         pane.set_task_running(true);

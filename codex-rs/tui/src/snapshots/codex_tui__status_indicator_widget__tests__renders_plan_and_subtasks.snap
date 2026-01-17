@@ -1,0 +1,16 @@
+---
+source: tui/src/status_indicator_widget.rs
+expression: terminal.backend()
+---
+"Task: Refactor auth to OAuth                                          "
+"[#########################################------------------] 70% (0s)"
+"Plan                                                                  "
+"  Draft plan                                                          "
+"✓ 1. Analyze current auth                                             "
+"▶ 2. Design token storage                                             "
+"• Design token storage                                                "
+"  └ Current focus: Working                                            "
+"Subtasks:                                                             "
+"▶ Search "auth" in src                                                "
+"Hints: tab mode  1-4 tiers  space pause  esc interrupt                "
+"                                                                      "

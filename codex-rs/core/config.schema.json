@@ -381,6 +381,14 @@
         }
       ]
     },
+    "thinking_display": {
+      "description": "Settings that control the thinking display UI.",
+      "allOf": [
+        {
+          "$ref": "#/definitions/ThinkingDisplayConfig"
+        }
+      ]
+    },
     "tool_output_token_limit": {
       "description": "Token budget applied when storing tool/function outputs in the context manager.",
       "type": "integer",
@@ -1320,6 +1328,240 @@
           "items": {
             "$ref": "#/definitions/SkillConfig"
           }
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThinkingDisplayAccessibility": {
+      "type": "object",
+      "properties": {
+        "announce_phase_changes": {
+          "description": "When true, announce phase changes via the transcript and notifications.",
+          "default": true,
+          "type": "boolean"
+        },
+        "announce_progress_interval": {
+          "description": "Minimum progress delta (percent) before an announcement is emitted.",
+          "default": 10,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "high_contrast_mode": {
+          "description": "High contrast rendering hint for TUI surfaces.",
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThinkingDisplayColors": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "description": "Override the active status color (ANSI name, 256 index, or hex string).",
+          "type": "string"
+        },
+        "complete": {
+          "description": "Override the complete status color (ANSI name, 256 index, or hex string).",
+          "type": "string"
+        },
+        "error": {
+          "description": "Override the error status color (ANSI name, 256 index, or hex string).",
+          "type": "string"
+        },
+        "warning": {
+          "description": "Override the warning status color (ANSI name, 256 index, or hex string).",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThinkingDisplayConfig": {
+      "type": "object",
+      "properties": {
+        "accessibility": {
+          "description": "Accessibility-related overrides.",
+          "default": {
+            "announce_phase_changes": true,
+            "announce_progress_interval": 10,
+            "high_contrast_mode": false
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayAccessibility"
+            }
+          ]
+        },
+        "auto_expand_on_decision": {
+          "description": "Auto-expand reasoning for significant decisions.",
+          "default": true,
+          "type": "boolean"
+        },
+        "auto_expand_on_error": {
+          "description": "Auto-expand reasoning on errors.",
+          "default": true,
+          "type": "boolean"
+        },
+        "auto_expand_on_low_confidence": {
+          "description": "Auto-expand reasoning when low-confidence language is detected.",
+          "default": true,
+          "type": "boolean"
+        },
+        "auto_expand_threshold_seconds": {
+          "description": "Auto-expand reasoning if no progress updates occur within this threshold (seconds).",
+          "default": 30,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "colors": {
+          "description": "Optional color overrides.",
+          "default": {
+            "active": null,
+            "complete": null,
+            "error": null,
+            "warning": null
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayColors"
+            }
+          ]
+        },
+        "default_mode": {
+          "description": "Default display mode: minimal, standard, verbose, or zen.",
+          "default": "standard",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayMode"
+            }
+          ]
+        },
+        "enable_animations": {
+          "description": "Enable animations within the thinking display.",
+          "default": true,
+          "type": "boolean"
+        },
+        "keyboard_hint_position": {
+          "description": "Where to render keyboard hints.",
+          "default": "bottom",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayKeyboardHintPosition"
+            }
+          ]
+        },
+        "progress_style": {
+          "description": "Progress bar style: bar, percentage, both, or none.",
+          "default": "both",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayProgressStyle"
+            }
+          ]
+        },
+        "show_keyboard_hints": {
+          "description": "Show keyboard shortcut hints.",
+          "default": true,
+          "type": "boolean"
+        },
+        "show_time_estimates": {
+          "description": "Show elapsed time and estimates when available.",
+          "default": true,
+          "type": "boolean"
+        },
+        "spinner_style": {
+          "description": "Spinner style for active states.",
+          "default": "dots",
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplaySpinnerStyle"
+            }
+          ]
+        },
+        "stream_chunk_delay_ms": {
+          "description": "Delay between streamed reasoning chunks (ms).",
+          "default": 0,
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "stream_reasoning": {
+          "description": "Stream reasoning updates as they arrive.",
+          "default": true,
+          "type": "boolean"
+        },
+        "tiers": {
+          "description": "Default tier visibility.",
+          "default": {
+            "tier1_visible": true,
+            "tier2_visible": true,
+            "tier3_visible": true,
+            "tier4_visible": false
+          },
+          "allOf": [
+            {
+              "$ref": "#/definitions/ThinkingDisplayTiers"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ThinkingDisplayKeyboardHintPosition": {
+      "type": "string",
+      "enum": [
+        "bottom",
+        "inline",
+        "none"
+      ]
+    },
+    "ThinkingDisplayMode": {
+      "type": "string",
+      "enum": [
+        "minimal",
+        "standard",
+        "verbose",
+        "zen"
+      ]
+    },
+    "ThinkingDisplayProgressStyle": {
+      "type": "string",
+      "enum": [
+        "bar",
+        "percentage",
+        "both",
+        "none"
+      ]
+    },
+    "ThinkingDisplaySpinnerStyle": {
+      "type": "string",
+      "enum": [
+        "dots",
+        "line",
+        "pulse",
+        "none"
+      ]
+    },
+    "ThinkingDisplayTiers": {
+      "type": "object",
+      "properties": {
+        "tier1_visible": {
+          "default": true,
+          "type": "boolean"
+        },
+        "tier2_visible": {
+          "default": true,
+          "type": "boolean"
+        },
+        "tier3_visible": {
+          "default": true,
+          "type": "boolean"
+        },
+        "tier4_visible": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "additionalProperties": false

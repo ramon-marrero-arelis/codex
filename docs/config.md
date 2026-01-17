@@ -18,6 +18,14 @@ Codex can run a notification hook when the agent finishes a turn. See the config
 
 - https://developers.openai.com/codex/config-reference
 
+## Thinking display
+
+Codex can show a hierarchical thinking display in the TUI. Configure it under `[thinking_display]`
+in `~/.codex/config.toml` (mode, progress style, keyboard hints, tiers, colors, and accessibility).
+The config reference has the full option list:
+
+- https://developers.openai.com/codex/config-reference
+
 ## JSON Schema
 
 The generated JSON Schema for `config.toml` lives at `codex-rs/core/config.schema.json`.

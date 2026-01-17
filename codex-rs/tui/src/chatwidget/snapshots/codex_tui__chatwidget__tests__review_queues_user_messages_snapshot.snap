@@ -1,6 +1,5 @@
 ---
 source: tui/src/chatwidget/tests.rs
-assertion_line: 3840
 expression: term.backend().vt100().screen().contents()
 ---
 
@@ -8,12 +7,12 @@ expression: term.backend().vt100().screen().contents()
 
 
 
-
-
-
-
-
-• Working (0s • esc to interrupt)
+Task: Current task
+[-------------------------------------------------------------------------] (0s)
+Plan
+(plan pending)
+• Working
+Hints: tab mode  1-4 tiers  space pause  esc interrupt
   ↳ Queued while /review is running.
     ⌥ + ↑ edit
 

@@ -898,6 +898,9 @@ impl App {
             AppEvent::FatalExitRequest(message) => {
                 return Ok(AppRunControl::Exit(ExitReason::Fatal(message)));
             }
+            AppEvent::InterruptAction(action) => {
+                self.chat_widget.on_interrupt_action(action);
+            }
             AppEvent::CodexOp(op) => match op {
                 // Catch potential approvals coming from an external thread and treat them
                 // directly. This support both command and patch approval. In such case

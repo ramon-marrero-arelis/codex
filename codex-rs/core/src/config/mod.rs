@@ -14,6 +14,7 @@ use crate::config::types::ScrollInputMode;
 use crate::config::types::ShellEnvironmentPolicy;
 use crate::config::types::ShellEnvironmentPolicyToml;
 use crate::config::types::SkillsConfig;
+use crate::config::types::ThinkingDisplayConfig;
 use crate::config::types::Tui;
 use crate::config::types::UriBasedFileOpener;
 use crate::config_loader::ConfigLayerStack;
@@ -192,6 +193,9 @@ pub struct Config {
 
     /// Show startup tooltips in the TUI welcome screen.
     pub show_tooltips: bool,
+
+    /// Configuration for the hierarchical thinking display UI.
+    pub thinking_display: ThinkingDisplayConfig,
 
     /// Override the events-per-wheel-tick factor for TUI2 scroll normalization.
     ///
@@ -885,6 +889,9 @@ pub struct ConfigToml {
     /// Collection of settings that are specific to the TUI.
     pub tui: Option<Tui>,
 
+    /// Settings that control the thinking display UI.
+    pub thinking_display: Option<ThinkingDisplayConfig>,
+
     /// When set to `true`, `AgentReasoning` events will be hidden from the
     /// UI/output. Defaults to `false`.
     pub hide_agent_reasoning: Option<bool>,
@@ -1451,6 +1458,12 @@ impl Config {
 
         let check_for_update_on_startup = cfg.check_for_update_on_startup.unwrap_or(true);
 
+        let mut thinking_display = cfg.thinking_display.unwrap_or_default();
+        if let Some(tui) = cfg.tui.as_ref() {
+            thinking_display.enable_animations =
+                thinking_display.enable_animations && tui.animations;
+        }
+
         // Ensure that every field of ConfigRequirements is applied to the final
         // Config.
         let ConfigRequirements {
@@ -1565,6 +1578,7 @@ impl Config {
                 .unwrap_or_default(),
             animations: cfg.tui.as_ref().map(|t| t.animations).unwrap_or(true),
             show_tooltips: cfg.tui.as_ref().map(|t| t.show_tooltips).unwrap_or(true),
+            thinking_display,
             tui_scroll_events_per_tick: cfg.tui.as_ref().and_then(|t| t.scroll_events_per_tick),
             tui_scroll_wheel_lines: cfg.tui.as_ref().and_then(|t| t.scroll_wheel_lines),
             tui_scroll_trackpad_lines: cfg.tui.as_ref().and_then(|t| t.scroll_trackpad_lines),
@@ -3636,6 +3650,7 @@ model_verbosity = "high"
                 tui_notifications: Default::default(),
                 animations: true,
                 show_tooltips: true,
+                thinking_display: ThinkingDisplayConfig::default(),
                 analytics_enabled: Some(true),
                 feedback_enabled: true,
                 tui_scroll_events_per_tick: None,
@@ -3723,6 +3738,7 @@ model_verbosity = "high"
             tui_notifications: Default::default(),
             animations: true,
             show_tooltips: true,
+            thinking_display: ThinkingDisplayConfig::default(),
             analytics_enabled: Some(true),
             feedback_enabled: true,
             tui_scroll_events_per_tick: None,
@@ -3825,6 +3841,7 @@ model_verbosity = "high"
             tui_notifications: Default::default(),
             animations: true,
             show_tooltips: true,
+            thinking_display: ThinkingDisplayConfig::default(),
             analytics_enabled: Some(false),
             feedback_enabled: true,
             tui_scroll_events_per_tick: None,
@@ -3913,6 +3930,7 @@ model_verbosity = "high"
             tui_notifications: Default::default(),
             animations: true,
             show_tooltips: true,
+            thinking_display: ThinkingDisplayConfig::default(),
             analytics_enabled: Some(true),
             feedback_enabled: true,
             tui_scroll_events_per_tick: None,

@@ -390,8 +390,9 @@ async fn make_chatwidget_manual(
         enhanced_keys_supported: false,
         placeholder_text: "Ask Codex to do anything".to_string(),
         disable_paste_burst: false,
-        animations_enabled: cfg.animations,
         skills: None,
+        thinking_display_config: cfg.thinking_display.clone(),
+        cwd: cfg.cwd.clone(),
     });
     bottom.set_steer_enabled(true);
     let auth_manager = AuthManager::from_auth_for_testing(CodexAuth::from_api_key("test"));
@@ -433,6 +434,7 @@ async fn make_chatwidget_manual(
         frame_requester: FrameRequester::test_dummy(),
         show_welcome_banner: true,
         queued_user_messages: VecDeque::new(),
+        pending_interrupt_message: None,
         suppress_session_configured_redraw: false,
         pending_notification: None,
         quit_shortcut_expires_at: None,

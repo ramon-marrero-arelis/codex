@@ -569,6 +569,205 @@ pub struct Tui {
     pub alternate_screen: AltScreenMode,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingDisplayMode {
+    Minimal,
+    #[default]
+    Standard,
+    Verbose,
+    Zen,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingDisplayProgressStyle {
+    Bar,
+    Percentage,
+    #[default]
+    Both,
+    None,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingDisplaySpinnerStyle {
+    #[default]
+    Dots,
+    Line,
+    Pulse,
+    None,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, JsonSchema, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThinkingDisplayKeyboardHintPosition {
+    #[default]
+    Bottom,
+    Inline,
+    None,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ThinkingDisplayTiers {
+    #[serde(default = "default_true")]
+    pub tier1_visible: bool,
+    #[serde(default = "default_true")]
+    pub tier2_visible: bool,
+    #[serde(default = "default_true")]
+    pub tier3_visible: bool,
+    #[serde(default)]
+    pub tier4_visible: bool,
+}
+
+impl Default for ThinkingDisplayTiers {
+    fn default() -> Self {
+        Self {
+            tier1_visible: true,
+            tier2_visible: true,
+            tier3_visible: true,
+            tier4_visible: false,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, Default)]
+#[schemars(deny_unknown_fields)]
+pub struct ThinkingDisplayColors {
+    /// Override the active status color (ANSI name, 256 index, or hex string).
+    pub active: Option<String>,
+    /// Override the complete status color (ANSI name, 256 index, or hex string).
+    pub complete: Option<String>,
+    /// Override the error status color (ANSI name, 256 index, or hex string).
+    pub error: Option<String>,
+    /// Override the warning status color (ANSI name, 256 index, or hex string).
+    pub warning: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ThinkingDisplayAccessibility {
+    /// When true, announce phase changes via the transcript and notifications.
+    #[serde(default = "default_true")]
+    pub announce_phase_changes: bool,
+    /// Minimum progress delta (percent) before an announcement is emitted.
+    #[serde(default = "default_progress_announce_interval")]
+    pub announce_progress_interval: u8,
+    /// High contrast rendering hint for TUI surfaces.
+    #[serde(default)]
+    pub high_contrast_mode: bool,
+}
+
+impl Default for ThinkingDisplayAccessibility {
+    fn default() -> Self {
+        Self {
+            announce_phase_changes: true,
+            announce_progress_interval: default_progress_announce_interval(),
+            high_contrast_mode: false,
+        }
+    }
+}
+
+fn default_progress_announce_interval() -> u8 {
+    10
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(deny_unknown_fields)]
+pub struct ThinkingDisplayConfig {
+    /// Default display mode: minimal, standard, verbose, or zen.
+    #[serde(default)]
+    pub default_mode: ThinkingDisplayMode,
+
+    /// Auto-expand reasoning on errors.
+    #[serde(default = "default_true")]
+    pub auto_expand_on_error: bool,
+
+    /// Auto-expand reasoning for significant decisions.
+    #[serde(default = "default_true")]
+    pub auto_expand_on_decision: bool,
+
+    /// Auto-expand reasoning when low-confidence language is detected.
+    #[serde(default = "default_true")]
+    pub auto_expand_on_low_confidence: bool,
+
+    /// Auto-expand reasoning if no progress updates occur within this threshold (seconds).
+    #[serde(default = "default_auto_expand_threshold_seconds")]
+    pub auto_expand_threshold_seconds: u64,
+
+    /// Stream reasoning updates as they arrive.
+    #[serde(default = "default_true")]
+    pub stream_reasoning: bool,
+
+    /// Delay between streamed reasoning chunks (ms).
+    #[serde(default)]
+    pub stream_chunk_delay_ms: u64,
+
+    /// Progress bar style: bar, percentage, both, or none.
+    #[serde(default)]
+    pub progress_style: ThinkingDisplayProgressStyle,
+
+    /// Show elapsed time and estimates when available.
+    #[serde(default = "default_true")]
+    pub show_time_estimates: bool,
+
+    /// Enable animations within the thinking display.
+    #[serde(default = "default_true")]
+    pub enable_animations: bool,
+
+    /// Spinner style for active states.
+    #[serde(default)]
+    pub spinner_style: ThinkingDisplaySpinnerStyle,
+
+    /// Show keyboard shortcut hints.
+    #[serde(default = "default_true")]
+    pub show_keyboard_hints: bool,
+
+    /// Where to render keyboard hints.
+    #[serde(default)]
+    pub keyboard_hint_position: ThinkingDisplayKeyboardHintPosition,
+
+    /// Default tier visibility.
+    #[serde(default)]
+    pub tiers: ThinkingDisplayTiers,
+
+    /// Optional color overrides.
+    #[serde(default)]
+    pub colors: ThinkingDisplayColors,
+
+    /// Accessibility-related overrides.
+    #[serde(default)]
+    pub accessibility: ThinkingDisplayAccessibility,
+}
+
+impl Default for ThinkingDisplayConfig {
+    fn default() -> Self {
+        Self {
+            default_mode: ThinkingDisplayMode::Standard,
+            auto_expand_on_error: true,
+            auto_expand_on_decision: true,
+            auto_expand_on_low_confidence: true,
+            auto_expand_threshold_seconds: default_auto_expand_threshold_seconds(),
+            stream_reasoning: true,
+            stream_chunk_delay_ms: 0,
+            progress_style: ThinkingDisplayProgressStyle::Both,
+            show_time_estimates: true,
+            enable_animations: true,
+            spinner_style: ThinkingDisplaySpinnerStyle::Dots,
+            show_keyboard_hints: true,
+            keyboard_hint_position: ThinkingDisplayKeyboardHintPosition::Bottom,
+            tiers: ThinkingDisplayTiers::default(),
+            colors: ThinkingDisplayColors::default(),
+            accessibility: ThinkingDisplayAccessibility::default(),
+        }
+    }
+}
+
+fn default_auto_expand_threshold_seconds() -> u64 {
+    30
+}
+
 const fn default_true() -> bool {
     true
 }

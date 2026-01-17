@@ -1,10 +1,15 @@
 ---
 source: tui/src/chatwidget/tests.rs
-assertion_line: 1577
 expression: terminal.backend()
 ---
 "                                                                                "
-"• Analyzing (0s • esc to interrupt)                                             "
+"Task: Current task                                                              "
+"[-------------------------------------------------------------------------] (0s)"
+"Plan                                                                            "
+"(plan pending)                                                                  "
+"• Analyzing                                                                     "
+"▸ Reasoning (press 4 to expand)                                                 "
+"Hints: tab mode  1-4 tiers  space pause  esc interrupt                          "
 "                                                                                "
 "                                                                                "
 "› Ask Codex to do anything                                                      "

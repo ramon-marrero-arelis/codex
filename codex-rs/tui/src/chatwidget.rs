@@ -34,6 +34,7 @@ use codex_backend_client::Client as BackendClient;
 use codex_core::config::Config;
 use codex_core::config::ConstraintResult;
 use codex_core::config::types::Notifications;
+use codex_core::config::types::ThinkingDisplayMode;
 use codex_core::features::FEATURES;
 use codex_core::features::Feature;
 use codex_core::git_info::current_branch_name;
@@ -116,6 +117,7 @@ const DEFAULT_MODEL_DISPLAY_NAME: &str = "loading";
 
 use crate::app_event::AppEvent;
 use crate::app_event::ExitMode;
+use crate::app_event::InterruptAction;
 #[cfg(target_os = "windows")]
 use crate::app_event::WindowsSandboxEnableMode;
 use crate::app_event::WindowsSandboxFallbackReason;
@@ -449,6 +451,8 @@ pub(crate) struct ChatWidget {
     suppress_session_configured_redraw: bool,
     // User messages queued while a turn is in progress
     queued_user_messages: VecDeque<UserMessage>,
+    // Follow-up message to send after a user-triggered interrupt action.
+    pending_interrupt_message: Option<UserMessage>,
     // Pending notification to show when unfocused on next Draw
     pending_notification: Option<Notification>,
     /// When `Some`, the user has pressed a quit shortcut and the second press
@@ -536,6 +540,21 @@ fn create_initial_user_message(text: String, image_paths: Vec<PathBuf>) -> Optio
     } else {
         Some(UserMessage { text, image_paths })
     }
+}
+
+fn mission_for_user_message(text: &str, image_paths: &[PathBuf]) -> Option<String> {
+    let trimmed = text.trim();
+    if !trimmed.is_empty() {
+        return Some(trimmed.to_string());
+    }
+    if image_paths.is_empty() {
+        return None;
+    }
+    Some(if image_paths.len() == 1 {
+        "Review attached image".to_string()
+    } else {
+        "Review attached images".to_string()
+    })
 }
 
 impl ChatWidget {
@@ -674,6 +693,45 @@ impl ChatWidget {
         self.request_redraw();
     }
 
+    fn open_interrupt_modal(&mut self) {
+        let phase = self
+            .bottom_pane
+            .status_widget()
+            .and_then(super::status_indicator_widget::StatusIndicatorWidget::current_phase_title)
+            .or_else(|| Some(self.current_status_header.clone()));
+        self.bottom_pane.show_interrupt_modal(phase);
+        self.request_redraw();
+    }
+
+    pub(crate) fn on_interrupt_action(&mut self, action: InterruptAction) {
+        match action {
+            InterruptAction::Message(message) => {
+                let trimmed = message.trim();
+                if trimmed.is_empty() {
+                    return;
+                }
+                let user_message = UserMessage {
+                    text: trimmed.to_string(),
+                    image_paths: Vec::new(),
+                };
+                if self.is_cancellable_work_active() {
+                    self.pending_interrupt_message = Some(user_message);
+                    self.submit_op(Op::Interrupt);
+                } else if self.is_session_configured() {
+                    self.submit_user_message(user_message);
+                } else {
+                    self.queue_user_message(user_message);
+                }
+            }
+            InterruptAction::Quit => {
+                if self.is_cancellable_work_active() {
+                    self.submit_op(Op::Interrupt);
+                }
+                self.request_quit_without_confirmation();
+            }
+        }
+    }
+
     fn on_agent_message(&mut self, message: String) {
         // If we have a stream_controller, then the final agent message is redundant and will be a
         // duplicate of what has already been streamed.
@@ -690,6 +748,7 @@ impl ChatWidget {
     }
 
     fn on_agent_reasoning_delta(&mut self, delta: String) {
+        self.bottom_pane.update_reasoning_delta(delta.clone());
         // For reasoning deltas, do not stream to history. Accumulate the
         // current reasoning block and extract the first bold element
         // (between **/**) as the chunk header. Show this header as status.
@@ -711,6 +770,7 @@ impl ChatWidget {
     }
 
     fn on_agent_reasoning_final(&mut self) {
+        self.bottom_pane.reasoning_final();
         // At the end of a reasoning block, record transcript-only content.
         self.full_reasoning_buffer.push_str(&self.reasoning_buffer);
         if !self.full_reasoning_buffer.is_empty() {
@@ -724,6 +784,7 @@ impl ChatWidget {
     }
 
     fn on_reasoning_section_break(&mut self) {
+        self.bottom_pane.reasoning_section_break();
         // Start a new reasoning block for header extraction and accumulate transcript.
         self.full_reasoning_buffer.push_str(&self.reasoning_buffer);
         self.full_reasoning_buffer.push_str("\n\n");
@@ -761,7 +822,9 @@ impl ChatWidget {
         self.request_redraw();
 
         // If there is a queued user message, send exactly one now to begin the next turn.
-        self.maybe_send_next_queued_input();
+        if !self.maybe_send_pending_interrupt_message() {
+            self.maybe_send_next_queued_input();
+        }
         // Emit a notification when the turn completes (suppressed if focused).
         self.notify(Notification::AgentTurnComplete {
             response: last_agent_message.unwrap_or_default(),
@@ -900,12 +963,15 @@ impl ChatWidget {
     }
 
     fn on_error(&mut self, message: String) {
+        self.bottom_pane.note_thinking_display_error();
         self.finalize_turn();
         self.add_to_history(history_cell::new_error_event(message));
         self.request_redraw();
 
         // After an error ends the turn, try sending the next queued input.
-        self.maybe_send_next_queued_input();
+        if !self.maybe_send_pending_interrupt_message() {
+            self.maybe_send_next_queued_input();
+        }
     }
 
     fn on_warning(&mut self, message: impl Into<String>) {
@@ -994,6 +1060,11 @@ impl ChatWidget {
             ));
         }
 
+        if self.maybe_send_pending_interrupt_message() {
+            self.request_redraw();
+            return;
+        }
+
         // If any messages were queued during the task, restore them into the composer.
         if !self.queued_user_messages.is_empty() {
             let queued_text = self
@@ -1019,7 +1090,9 @@ impl ChatWidget {
         self.request_redraw();
     }
 
-    fn on_plan_update(&mut self, update: UpdatePlanArgs) {
+    fn on_plan_update(&mut self, update: UpdatePlanArgs, from_replay: bool) {
+        self.bottom_pane.ensure_status_indicator();
+        self.bottom_pane.update_plan(update.clone(), !from_replay);
         self.add_to_history(history_cell::new_plan_update(update));
     }
 
@@ -1125,6 +1198,8 @@ impl ChatWidget {
     }
 
     fn on_patch_apply_begin(&mut self, event: PatchApplyBeginEvent) {
+        self.bottom_pane
+            .thinking_display_patch_begin(event.call_id.clone(), event.changes.len());
         self.add_to_history(history_cell::new_patch_event(
             event.changes,
             &self.config.cwd,
@@ -1133,6 +1208,8 @@ impl ChatWidget {
 
     fn on_view_image_tool_call(&mut self, event: ViewImageToolCallEvent) {
         self.flush_answer_stream_with_separator();
+        self.bottom_pane
+            .thinking_display_view_image(event.path.clone());
         self.add_to_history(history_cell::new_view_image_tool_call(
             event.path,
             &self.config.cwd,
@@ -1225,12 +1302,16 @@ impl ChatWidget {
         self.defer_or_handle(|q| q.push_mcp_end(ev), |s| s.handle_mcp_end_now(ev2));
     }
 
-    fn on_web_search_begin(&mut self, _ev: WebSearchBeginEvent) {
+    fn on_web_search_begin(&mut self, ev: WebSearchBeginEvent) {
         self.flush_answer_stream_with_separator();
+        self.bottom_pane
+            .thinking_display_web_search_begin(ev.call_id);
     }
 
     fn on_web_search_end(&mut self, ev: WebSearchEndEvent) {
         self.flush_answer_stream_with_separator();
+        self.bottom_pane
+            .thinking_display_web_search_end(&ev.call_id, &ev.query);
         self.add_to_history(history_cell::new_web_search_call(ev.query));
     }
 
@@ -1305,6 +1386,7 @@ impl ChatWidget {
             self.retry_status_header = Some(self.current_status_header.clone());
         }
         self.set_status(message, additional_details);
+        self.bottom_pane.note_thinking_display_error();
     }
 
     /// Periodic tick to commit at most one queued line to history with a small delay,
@@ -1390,6 +1472,8 @@ impl ChatWidget {
         if self.suppressed_exec_calls.remove(&ev.call_id) {
             return;
         }
+        self.bottom_pane
+            .thinking_display_exec_end(&ev.call_id, ev.exit_code == 0);
         let (command, parsed, source) = match running {
             Some(rc) => (rc.command, rc.parsed_cmd, rc.source),
             None => (ev.command.clone(), ev.parsed_cmd.clone(), ev.source),
@@ -1448,6 +1532,8 @@ impl ChatWidget {
         &mut self,
         event: codex_core::protocol::PatchApplyEndEvent,
     ) {
+        self.bottom_pane
+            .thinking_display_patch_end(&event.call_id, event.success);
         // If the patch was successful, just let the "Edited" block stand.
         // Otherwise, add a failure block.
         if !event.success {
@@ -1544,6 +1630,11 @@ impl ChatWidget {
             self.suppressed_exec_calls.insert(ev.call_id);
             return;
         }
+        self.bottom_pane.thinking_display_exec_begin(
+            ev.call_id.clone(),
+            ev.command.clone(),
+            ev.parsed_cmd.clone(),
+        );
         let interaction_input = ev.interaction_input.clone();
         if let Some(cell) = self
             .active_cell
@@ -1579,6 +1670,9 @@ impl ChatWidget {
     pub(crate) fn handle_mcp_begin_now(&mut self, ev: McpToolCallBeginEvent) {
         self.flush_answer_stream_with_separator();
         self.flush_active_cell();
+        let label = format!("MCP {}:{}", ev.invocation.server, ev.invocation.tool);
+        self.bottom_pane
+            .thinking_display_mcp_begin(ev.call_id.clone(), label);
         self.active_cell = Some(Box::new(history_cell::new_active_mcp_tool_call(
             ev.call_id,
             ev.invocation,
@@ -1589,6 +1683,9 @@ impl ChatWidget {
     }
     pub(crate) fn handle_mcp_end_now(&mut self, ev: McpToolCallEndEvent) {
         self.flush_answer_stream_with_separator();
+
+        self.bottom_pane
+            .thinking_display_mcp_end(&ev.call_id, ev.is_success());
 
         let McpToolCallEndEvent {
             call_id,
@@ -1666,8 +1763,9 @@ impl ChatWidget {
                 enhanced_keys_supported,
                 placeholder_text: placeholder,
                 disable_paste_burst: config.disable_paste_burst,
-                animations_enabled: config.animations,
                 skills: None,
+                thinking_display_config: config.thinking_display.clone(),
+                cwd: config.cwd.clone(),
             }),
             active_cell,
             active_cell_revision: 0,
@@ -1703,6 +1801,7 @@ impl ChatWidget {
             thread_id: None,
             forked_from: None,
             queued_user_messages: VecDeque::new(),
+            pending_interrupt_message: None,
             show_welcome_banner: is_first_run,
             suppress_session_configured_redraw: false,
             pending_notification: None,
@@ -1765,8 +1864,9 @@ impl ChatWidget {
                 enhanced_keys_supported,
                 placeholder_text: placeholder,
                 disable_paste_burst: config.disable_paste_burst,
-                animations_enabled: config.animations,
                 skills: None,
+                thinking_display_config: config.thinking_display.clone(),
+                cwd: config.cwd.clone(),
             }),
             active_cell: None,
             active_cell_revision: 0,
@@ -1802,6 +1902,7 @@ impl ChatWidget {
             thread_id: None,
             forked_from: None,
             queued_user_messages: VecDeque::new(),
+            pending_interrupt_message: None,
             show_welcome_banner: false,
             suppress_session_configured_redraw: true,
             pending_notification: None,
@@ -1899,6 +2000,69 @@ impl ChatWidget {
                 }
             }
             _ => {
+                if key_event.kind == KeyEventKind::Press
+                    && key_event.modifiers == KeyModifiers::NONE
+                    && self.bottom_pane.is_task_running()
+                    && self.bottom_pane.no_modal_or_popup_active()
+                {
+                    if key_event.code == KeyCode::Esc {
+                        self.open_interrupt_modal();
+                        return;
+                    }
+                    if self.bottom_pane.composer_is_empty() {
+                        match key_event.code {
+                            KeyCode::Char('1') => {
+                                self.bottom_pane.toggle_thinking_display_tier(1);
+                                return;
+                            }
+                            KeyCode::Char('2') => {
+                                self.bottom_pane.toggle_thinking_display_tier(2);
+                                return;
+                            }
+                            KeyCode::Char('3') => {
+                                self.bottom_pane.toggle_thinking_display_tier(3);
+                                return;
+                            }
+                            KeyCode::Char('4') => {
+                                self.bottom_pane.toggle_thinking_display_tier(4);
+                                return;
+                            }
+                            KeyCode::Tab => {
+                                self.bottom_pane.cycle_thinking_display_mode();
+                                return;
+                            }
+                            KeyCode::Char(' ') => {
+                                self.bottom_pane.toggle_thinking_display_pause();
+                                return;
+                            }
+                            KeyCode::Char('m') | KeyCode::Char('M') => {
+                                if let Some(mode) = self.bottom_pane.thinking_display_mode() {
+                                    let next = match mode {
+                                        ThinkingDisplayMode::Minimal => {
+                                            ThinkingDisplayMode::Standard
+                                        }
+                                        _ => ThinkingDisplayMode::Minimal,
+                                    };
+                                    self.bottom_pane.set_thinking_display_mode(next);
+                                }
+                                return;
+                            }
+                            KeyCode::Char('v') | KeyCode::Char('V') => {
+                                if let Some(mode) = self.bottom_pane.thinking_display_mode() {
+                                    let next = match mode {
+                                        ThinkingDisplayMode::Verbose => {
+                                            ThinkingDisplayMode::Standard
+                                        }
+                                        _ => ThinkingDisplayMode::Verbose,
+                                    };
+                                    self.bottom_pane.set_thinking_display_mode(next);
+                                }
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
                 match self.bottom_pane.handle_key_event(key_event) {
                     InputResult::Submitted(text) => {
                         // Enter always sends messages immediately (bypasses queue check)
@@ -2280,6 +2444,12 @@ impl ChatWidget {
             return;
         }
 
+        self.bottom_pane.ensure_status_indicator();
+        self.bottom_pane.reset_thinking_display();
+        if let Some(mission) = mission_for_user_message(&text, &image_paths) {
+            self.bottom_pane.update_mission(mission);
+        }
+
         for path in image_paths {
             items.push(UserInput::LocalImage { path });
         }
@@ -2408,7 +2578,7 @@ impl ChatWidget {
                     self.on_interrupted_turn(ev.reason);
                 }
             },
-            EventMsg::PlanUpdate(update) => self.on_plan_update(update),
+            EventMsg::PlanUpdate(update) => self.on_plan_update(update, from_replay),
             EventMsg::ExecApprovalRequest(ev) => {
                 // For replayed events, synthesize an empty id (these should not occur).
                 self.on_exec_approval_request(id.unwrap_or_default(), ev)
@@ -2607,6 +2777,18 @@ impl ChatWidget {
         }
         // Update the list to reflect the remaining queued messages (if any).
         self.refresh_queued_user_messages();
+    }
+
+    fn maybe_send_pending_interrupt_message(&mut self) -> bool {
+        let Some(user_message) = self.pending_interrupt_message.take() else {
+            return false;
+        };
+        if self.is_session_configured() {
+            self.submit_user_message(user_message);
+        } else {
+            self.queue_user_message(user_message);
+        }
+        true
     }
 
     /// Rebuild and update the queued user messages from the current queue.
